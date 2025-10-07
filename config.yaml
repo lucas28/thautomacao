@@ -1,0 +1,71 @@
+app:
+  window_title_re: ".*Cadastro de Produto.*"
+  exe_path: ""
+  auto_start: false
+  timeout_seconds: 20
+
+excel:
+  sheet_name: "CADASTRO DE PRODUTOS"
+  columns:
+    id: "referência"
+    descricao: "descrição"
+    setor: "data e banho"
+    custo: "R$ custo"
+    venda: "R$ venda"
+    grupo: "grupo"
+    fornecedor: "fornecedor"
+    quantidade: "quantidade"
+
+selectors:
+  fields:
+    # Código interno (ativar checkbox e preencher campo)
+    codigo_checkbox:
+      title_re: '^Código$'
+      control_type: "CheckBox"
+    codigo:
+      title_re: '^Código$'
+      control_type: "Edit"
+
+    descricao:
+      automation_id: "txtDescricao"
+      control_type: "Edit"
+
+    setor:
+      title_re: '^Setor$'
+      control_type: "ComboBox"
+
+    grupo:
+      title_re: '^Grupo$'
+      control_type: "ComboBox"
+
+    fornecedor:
+      title_re: '^Fornecedor$'
+      control_type: "ComboBox"
+
+    unidade_medida:
+      title_re: '^Unid\. Med\.$'
+      control_type: "ComboBox"
+
+    custo:
+      title_re: '^Custo.*'
+      control_type: "Edit"
+
+    venda:
+      title_re: '^Venda.*'
+      control_type: "Edit"
+
+    quantidade:
+      title_re: '^Qtd$'
+      control_type: "Edit"
+
+  buttons:
+    adicionar_quantidade:
+      title_re: '^\+\s*Adicionar$|^Adicionar$|^\+$'
+      control_type: "Button"
+    salvar:
+      title: "Salvar"
+      control_type: "Button"
+
+fallback_tab_sequence:
+  enabled: false
+  sequence: ["codigo", "descricao", "setor", "grupo", "fornecedor", "unidade_medida", "custo", "venda", "quantidade"]
