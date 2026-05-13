@@ -15,6 +15,55 @@ from win32api import GetCursorPos
 
 from src.excel_reader import load_products_from_excel
 from src.ui_automation import NanoUiAutomation, UiNotReadyError
+from src.ui_automation_pyauto import NanoUiAutomationPyAuto, UiPyAutoError
+
+
+DEFAULT_CONFIG: Dict[str, Any] = {
+	"app": {
+		"window_title_re": ".*Cadastro de Produto.*",
+		"exe_path": "",
+		"auto_start": False,
+		"timeout_seconds": 20,
+		"backend": "pyauto",
+	},
+	"excel": {
+		"sheet_name": "CADASTRO DE PRODUTOS",
+		"columns": {
+			"id": "referência",
+			"descricao": "descrição",
+			"setor": "data e banho",
+			"custo": "R$ custo",
+			"venda": "R$ de venda",
+			"grupo": "grupo",
+			"fornecedor": "fornecedor",
+			"quantidade": "quantidade",
+		},
+	},
+	"selectors": {
+		"fields": {
+			"codigo_checkbox": {"title_re": '^Código$', "control_type": "CheckBox"},
+			"codigo": {"title_re": '^Código$', "control_type": "Edit"},
+			"descricao": {"automation_id": "txtDescricao", "control_type": "Edit"},
+			"setor": {"title_re": '^Setor$', "control_type": "ComboBox"},
+			"grupo": {"title_re": '^Grupo$', "control_type": "ComboBox"},
+			"fornecedor": {"title_re": '^Fornecedor$', "control_type": "ComboBox"},
+			"unidade_medida": {"title_re": '^Unid\\. Med\\.$', "control_type": "Edit"},
+			"custo": {"title_re": '^Custo.*', "control_type": "Edit"},
+			"venda": {"title_re": '^Venda.*', "control_type": "Edit"},
+			"quantidade": {"title_re": '^Qtd$', "control_type": "Edit"},
+		},
+		"buttons": {
+			"adicionar_quantidade": {"title_re": '^(?:\\+\\s*Adicionar|\\+)$', "control_type": "Button"},
+			"salvar": {"title": "Salvar", "control_type": "Button"},
+		},
+	},
+	"pyauto": {
+		"pause_sec": 1.0,
+		"type_interval_sec": 0.1,
+		"after_save_sleep_sec": 2.0,
+		"positions": {}
+	},
+}
 
 
 def get_base_dir() -> str:
@@ -24,8 +73,21 @@ def get_base_dir() -> str:
 
 
 def load_config(path: str) -> Dict[str, Any]:
-	with open(path, 'r', encoding='utf-8') as f:
-		return yaml.safe_load(f)
+	try:
+		with open(path, 'r', encoding='utf-8') as f:
+			data = yaml.safe_load(f) or {}
+	except FileNotFoundError:
+		data = {}
+	# Ensure we have a usable dict and inject defaults for missing sections
+	if not isinstance(data, dict) or not data:
+		data = DEFAULT_CONFIG.copy()
+		# Persist a default file next to the executable for the user to edit
+		try:
+			with open(path, 'w', encoding='utf-8') as wf:
+				yaml.safe_dump(data, wf, allow_unicode=True, sort_keys=False)
+		except Exception:
+			pass
+	return data
 
 
 def save_config(path: str, data: Dict[str, Any]) -> None:
@@ -33,8 +95,13 @@ def save_config(path: str, data: Dict[str, Any]) -> None:
 		yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
 
 
+def suggest_trSelector_from_point() -> Dict[str, Any]:
+	# kept for backward compatibility if referenced elsewhere
+	return {}
+
+
 def suggest_selector_from_point() -> Dict[str, Any]:
-	# Espera 1.2s para posicionar o mouse
+	# Espera 1.2s para o usuário posicionar o mouse
 	time.sleep(1.2)
 	x, y = GetCursorPos()
 	el = Desktop(backend="uia").from_point(x, y)
@@ -51,11 +118,18 @@ def suggest_selector_from_point() -> Dict[str, Any]:
 	return selector
 
 
+def get_nano_window_rect(title_re: str) -> tuple[int, int, int, int]:
+	app = Desktop(backend="uia")
+	win = app.window(title_re=title_re)
+	rect = win.rectangle()
+	return (rect.left, rect.top, rect.right, rect.bottom)
+
+
 class App(tk.Tk):
 	def __init__(self) -> None:
 		super().__init__()
 		self.title("Nano - Importador de Produtos")
-		self.geometry("720x520")
+		self.geometry("820x620")
 
 		self.base_dir = get_base_dir()
 		self.config_path = os.path.join(self.base_dir, 'config.yaml')
@@ -69,20 +143,26 @@ class App(tk.Tk):
 
 		self.tab_run = ttk.Frame(p)
 		self.tab_selectors = ttk.Frame(p)
+		self.tab_positions = ttk.Frame(p)
 		p.add(self.tab_run, text="Executar")
-		p.add(self.tab_selectors, text="Configurar seletores")
+		p.add(self.tab_selectors, text="Configurar seletores (UIA)")
+		p.add(self.tab_positions, text="Posições (mouse)")
 
-		# Tab Executar
 		self._build_run_tab()
-		# Tab Seletores
 		self._build_selectors_tab()
+		self._build_positions_tab()
 
 	def _build_run_tab(self) -> None:
 		frm = ttk.Frame(self.tab_run, padding=10)
 		frm.pack(fill=tk.BOTH, expand=True)
 
-		# Excel
 		row = 0
+		ttk.Label(frm, text="Backend").grid(row=row, column=0, sticky=tk.W)
+		self.var_backend = tk.StringVar(value=self.config_data.get('app', {}).get('backend', 'pyauto'))
+		cbo_backend = ttk.Combobox(frm, textvariable=self.var_backend, values=["pyauto", "uia"], width=10)
+		cbo_backend.grid(row=row, column=1, sticky=tk.W)
+
+		row += 1
 		ttk.Label(frm, text="Arquivo Excel").grid(row=row, column=0, sticky=tk.W)
 		self.var_excel = tk.StringVar()
 		entry_excel = ttk.Entry(frm, textvariable=self.var_excel, width=70)
@@ -94,14 +174,12 @@ class App(tk.Tk):
 				self._try_load_sheets(path)
 		ttk.Button(frm, text="Procurar...", command=browse_excel).grid(row=row, column=2, padx=6)
 
-		# Sheet
 		row += 1
 		ttk.Label(frm, text="Aba (Sheet)").grid(row=row, column=0, sticky=tk.W)
 		self.var_sheet = tk.StringVar(value=self.config_data.get('excel', {}).get('sheet_name', ''))
 		self.cbo_sheet = ttk.Combobox(frm, textvariable=self.var_sheet, values=[], width=40)
 		self.cbo_sheet.grid(row=row, column=1, sticky=tk.W)
 
-		# Linhas
 		row += 1
 		ttk.Label(frm, text="Linha inicial (start)").grid(row=row, column=0, sticky=tk.W)
 		self.var_start = tk.StringVar(value="2")
@@ -114,7 +192,6 @@ class App(tk.Tk):
 		entry_end = ttk.Entry(frm, textvariable=self.var_end, width=10)
 		entry_end.grid(row=row, column=1, sticky=tk.W)
 
-		# Botões
 		row += 1
 		btns = ttk.Frame(frm)
 		btns.grid(row=row, column=0, columnspan=3, pady=10, sticky=tk.W)
@@ -123,10 +200,9 @@ class App(tk.Tk):
 		self.btn_dry.pack(side=tk.LEFT, padx=4)
 		self.btn_go.pack(side=tk.LEFT, padx=4)
 
-		# Log
 		row += 1
 		ttk.Label(frm, text="Log").grid(row=row, column=0, sticky=tk.W)
-		self.txt_log = tk.Text(frm, height=15)
+		self.txt_log = tk.Text(frm, height=18)
 		self.txt_log.grid(row=row, column=1, columnspan=2, sticky=tk.NSEW)
 		frm.rowconfigure(row, weight=1)
 		frm.columnconfigure(1, weight=1)
@@ -145,9 +221,9 @@ class App(tk.Tk):
 		self.txt_log.see(tk.END)
 
 	def _run(self, do_run: bool) -> None:
-		# do_run True = cadastrar; False = dry-run
 		excel_path = self.var_excel.get().strip()
 		sheet = self.var_sheet.get().strip() or self.config_data.get('excel', {}).get('sheet_name')
+		backend = self.var_backend.get().strip() or 'pyauto'
 		try:
 			start = int(self.var_start.get().strip() or '2')
 			end = int(self.var_end.get().strip() or '0')
@@ -160,6 +236,7 @@ class App(tk.Tk):
 			return
 
 		def worker():
+			from src.excel_reader import load_products_from_excel
 			try:
 				self.btn_dry.state(['disabled'])
 				self.btn_go.state(['disabled'])
@@ -178,7 +255,11 @@ class App(tk.Tk):
 				)
 				self._append_log(f"Itens a processar: {len(products)}")
 
-				ui = NanoUiAutomation(config=self.config_data)
+				if backend == 'pyauto':
+					ui = NanoUiAutomationPyAuto(config=self.config_data)
+				else:
+					ui = NanoUiAutomation(config=self.config_data)
+
 				if do_run:
 					self._append_log("Conectando ao NANO...")
 					ui.ensure_app_ready()
@@ -190,7 +271,7 @@ class App(tk.Tk):
 					else:
 						self._append_log(f"[DRY-RUN] {item.get('id')} - {item.get('descricao')}")
 
-			except UiNotReadyError as e:
+			except (UiNotReadyError, UiPyAutoError) as e:
 				messagebox.showerror("UI", str(e))
 			except Exception as e:
 				messagebox.showerror("Erro", str(e))
@@ -225,7 +306,6 @@ class App(tk.Tk):
 			var_preview = tk.StringVar(value=str(self._get_selector(key)))
 			entry = ttk.Entry(frm, textvariable=var_preview, width=60)
 			entry.grid(row=row, column=1, sticky=tk.W)
-
 			def make_capture(k=key, v=var_preview):
 				def _do():
 					messagebox.showinfo("Captura", "Coloque o mouse sobre o controle no NANO. A captura ocorrerá em ~1 segundo.")
@@ -237,13 +317,70 @@ class App(tk.Tk):
 			btn.grid(row=row, column=2, padx=6)
 			row += 1
 
-		# Ações
 		btns = ttk.Frame(frm)
 		btns.grid(row=row, column=0, columnspan=3, pady=10, sticky=tk.W)
 		def save_all():
 			save_config(self.config_path, self.config_data)
 			messagebox.showinfo("Config", "config.yaml salvo com sucesso")
 		ttk.Button(btns, text="Salvar config.yaml", command=save_all).pack(side=tk.LEFT)
+
+	def _build_positions_tab(self) -> None:
+		frm = ttk.Frame(self.tab_positions, padding=10)
+		frm.pack(fill=tk.BOTH, expand=True)
+
+		app_title_re = self.config_data.get('app', {}).get('window_title_re', '.*Cadastro de Produto.*')
+		self.pos_keys = [
+			('codigo_checkbox', 'Checkbox Código'),
+			('codigo', 'Campo Código'),
+			('descricao', 'Descrição'),
+			('setor', 'Setor (Combo)'),
+			('grupo', 'Grupo (Combo)'),
+			('fornecedor', 'Fornecedor (Combo)'),
+			('unidade_medida', 'Unidade Medida (Combo)'),
+			('custo', 'Custo R$'),
+			('venda', 'Venda R$'),
+			('quantidade', 'Quantidade'),
+			('adicionar_quantidade', '+ Adicionar'),
+			('salvar', 'Salvar'),
+		]
+
+		def get_positions_dict() -> Dict[str, Any]:
+			pyauto = self.config_data.setdefault('pyauto', {})
+			positions = pyauto.get('positions')
+			if not isinstance(positions, dict):
+				positions = {}
+				pyauto['positions'] = positions
+			return positions
+
+		row = 0
+		for key, label in self.pos_keys:
+			ttk.Label(frm, text=label).grid(row=row, column=0, sticky=tk.W)
+			val = get_positions_dict().get(key, {})
+			var_preview = tk.StringVar(value=str(val))
+			entry = ttk.Entry(frm, textvariable=var_preview, width=40)
+			entry.grid(row=row, column=1, sticky=tk.W)
+
+			def make_capture(k=key, v=var_preview):
+				def _do():
+					messagebox.showinfo("Capturar posição", "Clique em OK, ALT+TAB para o NANO e pare o mouse sobre o campo por ~1s.")
+					# localizar janela e calcular posição relativa
+					left, top, right, bottom = get_nano_window_rect(app_title_re)
+					time.sleep(1.2)
+					x, y = GetCursorPos()
+					rel = {"x": int(x - left), "y": int(y - top)}
+					get_positions_dict()[k] = rel
+					v.set(str(rel))
+				return _do
+			btn = ttk.Button(frm, text="Capturar posição", command=make_capture())
+			btn.grid(row=row, column=2, padx=6)
+			row += 1
+
+		btns = ttk.Frame(frm)
+		btns.grid(row=row, column=0, columnspan=3, pady=10, sticky=tk.W)
+		def save_positions():
+			save_config(self.config_path, self.config_data)
+			messagebox.showinfo("Config", "Posições salvas no config.yaml")
+		ttk.Button(btns, text="Salvar posições", command=save_positions).pack(side=tk.LEFT)
 
 	def _get_selector(self, dotted_path: str) -> Dict[str, Any]:
 		parts = dotted_path.split('.')

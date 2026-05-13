@@ -3,6 +3,7 @@ app:
   exe_path: ""
   auto_start: false
   timeout_seconds: 20
+  backend: "pyauto"  # "pyauto" ou "uia"
 
 excel:
   sheet_name: "CADASTRO DE PRODUTOS"
@@ -11,7 +12,7 @@ excel:
     descricao: "descrição"
     setor: "data e banho"
     custo: "R$ custo"
-    venda: "R$ venda"
+    venda: "R$ de venda"
     grupo: "grupo"
     fornecedor: "fornecedor"
     quantidade: "quantidade"
@@ -65,6 +66,16 @@ selectors:
     salvar:
       title: "Salvar"
       control_type: "Button"
+
+pyauto:
+  pause_sec: 1.0
+  type_interval_sec: 0.1
+  after_save_sleep_sec: 2.0
+  positions:
+    # Preencha usando a aba "Posições (mouse)" da interface
+    # Exemplo:
+    # codigo: { x: 120, y: 180 }
+    # descricao: { x: 220, y: 180 }
 
 fallback_tab_sequence:
   enabled: false

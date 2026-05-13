@@ -6,20 +6,20 @@ Este projeto lê um arquivo Excel (XLSX) e cadastra/atualiza produtos na tela de
 - Leitura do Excel com `openpyxl`.
 - Normalização de valores em pt-BR (moeda com vírgula, campos numéricos).
 - Automação de UI com `pywinauto` (backend UIA) usando seletores configuráveis em `config.yaml`.
-- Logs e checkpoint por linha para retomar processamento.
+- Executáveis (.exe) gerados com PyInstaller.
 
 ### Requisitos
 - Windows 10/11.
-- Python 3.10+ (para desenvolvimento e build). Para uso com .exe, não precisa de Python instalado.
+- Recomendado: Python 3.11 x64 (evitar 3.13 por compat do comtypes/pywinauto).
 - Acesso ao sistema Nano com a tela de "Cadastro de Produto".
 
 ### Instalação (opcional, para rodar via Python)
-1. Instale o Python e o pip.
+1. Instale Python 3.11 (x64) e o pip.
 2. No PowerShell, na pasta do projeto:
-```bash
-python -m venv .venv
-.\\.venv\\Scripts\\Activate.ps1
-pip install -r requirements.txt
+```powershell
+py -3.11 -m venv .venv311
+.\.venv311\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
 
 ### Configuração de seletores (passo crucial)
@@ -27,49 +27,34 @@ pip install -r requirements.txt
 2. Abra o Nano e a tela de "Cadastro de Produto".
 3. Com o Inspect, identifique os controles e ajuste `config.yaml`.
 
-### Uso (via Python)
-- Processar a partir de uma linha:
+### Build dos executáveis (.exe)
 ```powershell
-python -m src.main --excel ".\Cadastro de produtos - 2025 - 6870 a diante.xlsx" --start-row 274 --dry-run true
-```
-- Processar de uma linha a outra (inclusivo):
-```powershell
-python -m src.main --excel ".\Cadastro de produtos - 2025 - 6870 a diante.xlsx" --start-row 274 --end-row 300 --dry-run true
-```
-
-### Executável (.exe)
-- Para gerar o .exe (no seu PC ou no PC da loja):
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+# criar venv com Python 3.11 (se ainda não existir)
+py -3.11 -m venv .venv311
+.\.venv311\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
+# garantir comtypes compatível
+python -m pip install "comtypes==1.2.0" --force-reinstall
+# gerar .exe CLI e GUI
 powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
 ```
-- O arquivo final estará em `dist\nano-importador.exe`.
-- Coloque o `config.yaml` ao lado do `.exe` (o script de build já embute um default, mas você pode sobrescrever colocando outro `config.yaml` junto do `.exe`).
+Saída em `dist\nano-importador.exe` (CLI) e `dist\nano-importador-gui.exe` (GUI).
 
-#### Como usar o .exe
+### Uso (via executável GUI)
+- Com o NANO aberto na tela de cadastro, rode `nano-importador-gui.exe`.
+- Selecione o Excel, a aba (sheet), e o intervalo (`start-row`/`end-row`).
+- Primeiro “Simular (dry-run)”, depois “Cadastrar (rodar)”.
+
+### CLI (opcional)
 ```powershell
-# Exemplo (dry-run)
-.\dist\nano-importador.exe --excel ".\Cadastro de produtos - 2025 - 6870 a diante.xlsx" --start-row 274 --end-row 300 --dry-run true
-
-# Para cadastrar de verdade (NANO aberto na tela de cadastro):
 .\dist\nano-importador.exe --excel ".\Cadastro de produtos - 2025 - 6870 a diante.xlsx" --start-row 274 --end-row 300 --dry-run false
 ```
 
-Opções principais:
-- `--excel`: caminho do XLSX.
-- `--sheet`: nome da planilha (padrão vem do `config.yaml`).
-- `--start-row`: começa a partir desta linha (1-index, cabeçalho = 1; padrão 2).
-- `--end-row`: linha final inclusiva (0 = até o fim).
-- `--limit`: processa no máximo N linhas (se `--end-row` não for usado).
-- `--dry-run`: se true, apenas simula sem clicar/salvar.
-
-Saída:
-- Relatório CSV por linha em `run_logs\import_log.csv`.
-
 ### Observações
 - Ajuste os seletores com Inspect.exe no PC onde o NANO roda.
-- Execute com a janela do NANO visível e sem mexer o mouse/teclado durante o processo.
+- Se o NANO estiver “como Administrador”, execute o .exe também como Administrador.
+- Para distribuir, crie uma Release e anexe um ZIP contendo `nano-importador-gui.exe` + `config.yaml`.
 
 ### Boas práticas
 - Teste primeiro em ambiente de homologação (se possível) ou com 1–2 itens.

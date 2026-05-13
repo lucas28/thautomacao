@@ -1,7 +1,8 @@
 openpyxl==3.1.2
 pywinauto==0.6.8
-comtypes==1.4.4
+comtypes==1.2.0
 pywin32==311
 PyYAML==6.0.2
 tenacity==9.0.0
 pyinstaller==6.10.0
+pyautogui==0.9.54

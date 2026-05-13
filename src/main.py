@@ -8,6 +8,7 @@ import yaml
 
 from src.excel_reader import load_products_from_excel
 from src.ui_automation import NanoUiAutomation
+from src.ui_automation_pyauto import NanoUiAutomationPyAuto
 from src.utils import ensure_directory
 
 
@@ -18,6 +19,7 @@ def parse_args() -> argparse.Namespace:
 	parser.add_argument("--start-row", type=int, default=2, help="Linha inicial (1-index, cabeçalho = 1)")
 	parser.add_argument("--end-row", type=int, default=0, help="Linha final inclusiva (0 = até o fim)")
 	parser.add_argument("--limit", type=int, default=0, help="Número máximo de linhas a processar (0 = todas)")
+	parser.add_argument("--backend", choices=["uia", "pyauto"], default=None, help="Mecanismo de automação: uia ou pyauto")
 	parser.add_argument("--dry-run", type=lambda v: v.lower() in {"1","true","t","yes","y"}, default=True,
 					help="Se true, não clica/salva; apenas simula")
 	return parser.parse_args()
@@ -46,13 +48,11 @@ def main() -> None:
 	if not sheet_name:
 		raise SystemExit("Defina 'excel.sheet_name' no config.yaml ou passe --sheet")
 
-	# Se o usuário informar end-row, convertemos para limit relativo ao start-row
 	computed_limit = 0
 	if args.end_row and args.end_row > 0:
 		if args.end_row < args.start_row:
 			raise SystemExit("--end-row deve ser maior ou igual a --start-row")
 		computed_limit = (args.end_row - args.start_row + 1)
-
 	limit = computed_limit or args.limit
 
 	products = load_products_from_excel(
@@ -65,7 +65,13 @@ def main() -> None:
 
 	results_csv = os.path.join("run_logs", "import_log.csv")
 
-	ui = NanoUiAutomation(config=config)
+	# Seleção de backend
+	backend = args.backend or config.get("app", {}).get("backend") or "pyauto"
+	if backend == "pyauto":
+		ui = NanoUiAutomationPyAuto(config=config)
+	else:
+		ui = NanoUiAutomation(config=config)
+
 	if not args.dry_run:
 		ui.ensure_app_ready()
 

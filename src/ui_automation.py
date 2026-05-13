@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import time
 from typing import Any, Dict, Optional
+from src.utils import extract_sector_code, set_windows_clipboard_unicode
 
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
@@ -47,18 +48,84 @@ class NanoUiAutomation:
 		if timings:
 			timings.Timings.Slow()  # type: ignore[attr-defined]
 
+	@staticmethod
+	def _normalize_selector(selector: Dict[str, Any]) -> Dict[str, Any]:
+		"""Normaliza e filtra as chaves do seletor para o formato aceito pelo pywinauto.
+
+		- aceita 'automation_id' e converte para 'auto_id'
+		- remove chaves inválidas como 'backend', 'parent', 'top_level_only', etc.
+		"""
+		if not selector:
+			return {}
+		temp = dict(selector)
+		if "automation_id" in temp and "auto_id" not in temp:
+			temp["auto_id"] = temp.pop("automation_id")
+		for invalid in ("backend", "parent", "top_level_only"):
+			temp.pop(invalid, None)
+		allowed_keys = {
+			"title",
+			"title_re",
+			"control_type",
+			"auto_id",
+			"class_name",
+			"best_match",
+			"found_index",
+		}
+		return {k: v for k, v in temp.items() if k in allowed_keys}
+
 	def _find_control(self, selector: Dict[str, Any]):
 		if not self.window:
 			raise UiNotReadyError("Janela do Nano não está pronta")
-		ctrl = self.window.child_window(**selector)
+		norm = self._normalize_selector(selector)
+		ctrl = self.window.child_window(**norm)
 		return ctrl.wrapper_object()
+
+	def _upgrade_to_type(self, ctrl, desired_type: str):
+		"""Se o controle capturado for 'Static/Text', tenta achar o Edit/ComboBox irmão/pai."""
+		try:
+			fname = getattr(ctrl, "friendly_class_name", lambda: "")()
+			if fname == desired_type:
+				return ctrl
+			if fname in {"Static", "Text"}:
+				parent = None
+				try:
+					parent = ctrl.parent()
+				except Exception:
+					parent = None
+				candidates = []
+				if parent is not None:
+					try:
+						candidates = parent.descendants(control_type=desired_type)
+					except Exception:
+						candidates = []
+				if candidates:
+					return candidates[0]
+				# fallback global (menos preciso)
+				if self.window is not None:
+					try:
+						return self.window.child_window(control_type=desired_type).wrapper_object()
+					except Exception:
+						pass
+		except Exception:
+			pass
+		return ctrl
 
 	def _clear_and_type(self, selector: Dict[str, Any], text: str) -> None:
 		ctrl = self._find_control(selector)
+		ctrl = self._upgrade_to_type(ctrl, "Edit")
+		s = str(text)
 		try:
 			ctrl.set_focus()
+			if hasattr(ctrl, "set_edit_text"):
+				try:
+					ctrl.set_edit_text(s)
+					return
+				except Exception:
+					pass
 			ctrl.type_keys("^a{BACKSPACE}", set_foreground=True)
-			ctrl.type_keys(str(text), with_spaces=True, set_foreground=True)
+			if s:
+				set_windows_clipboard_unicode(s)
+				ctrl.type_keys("^v", set_foreground=True)
 		except Exception as exc:  # noqa: BLE001
 			raise UiNotReadyError(f"Falha ao digitar no controle: {exc}")
 
@@ -81,11 +148,22 @@ class NanoUiAutomation:
 
 	def _select_combobox_text(self, selector: Dict[str, Any], text: str) -> None:
 		ctrl = self._find_control(selector)
+		ctrl = self._upgrade_to_type(ctrl, "ComboBox")
+		s = str(text)
 		try:
 			ctrl.set_focus()
-			# Muitas combos aceitam digitar o texto e ENTER
+			try:
+				edits = ctrl.descendants(control_type="Edit")
+				if edits and hasattr(edits[0], "set_edit_text"):
+					edits[0].set_edit_text(s)
+					ctrl.type_keys("{ENTER}", set_foreground=True)
+					return
+			except Exception:
+				pass
 			ctrl.type_keys("^a{BACKSPACE}", set_foreground=True)
-			ctrl.type_keys(str(text), with_spaces=True, set_foreground=True)
+			if s:
+				set_windows_clipboard_unicode(s)
+				ctrl.type_keys("^v", set_foreground=True)
 			ctrl.type_keys("{ENTER}", set_foreground=True)
 		except Exception as exc:  # noqa: BLE001
 			raise UiNotReadyError(f"Falha ao selecionar no ComboBox: {exc}")
@@ -104,15 +182,17 @@ class NanoUiAutomation:
 				self._set_checkbox(fields.get("codigo_checkbox"), True)
 			self._clear_and_type(fields.get("codigo", {}), codigo)
 
-		# Descrição
-		descricao = str(item.get("descricao", ""))
+		# Descrição (anexa " = {grupo}" quando houver)
+		descricao = str(item.get("descricao", "")).strip()
+		grupo_txt = str(item.get("grupo", "")).strip()
 		if descricao:
-			self._clear_and_type(fields.get("descricao", {}), descricao)
+			final_desc = f"{descricao} = {grupo_txt}" if grupo_txt else descricao
+			self._clear_and_type(fields.get("descricao", {}), final_desc)
 
-		# Setor (texto extraído de "data e banho")
-		setor = str(item.get("setor", "")).split(" ")[0].strip() if item.get("setor") else ""
-		if setor:
-			self._select_combobox_text(fields.get("setor", {}), setor)
+		# Setor: extrai as 3 primeiras letras do componente textual (ex.: "09/10/25 IMPERADOR" -> "IMP")
+		setor_code = extract_sector_code(item.get("setor"), letters=3)
+		if setor_code:
+			self._select_combobox_text(fields.get("setor", {}), setor_code)
 
 		# Grupo
 		grupo = str(item.get("grupo", ""))
@@ -127,13 +207,18 @@ class NanoUiAutomation:
 		# Unidade de Medida = UN sempre
 		self._select_combobox_text(fields.get("unidade_medida", {}), "UN")
 
-		# Valores
+		# Valores - força 2 casas e vírgula como separador
 		custo = item.get("custo")
 		venda = item.get("venda")
+
 		if custo is not None:
-			self._clear_and_type(fields.get("custo", {}), str(custo).replace(".", ","))
-		if venda is not None:
-			self._clear_and_type(fields.get("venda", {}), str(venda).replace(".", ","))
+			custo_str = (f"{float(custo):.2f}").replace(".", ",")
+			self._clear_and_type(fields.get("custo", {}), custo_str)
+
+		# Preço de venda: usar 1,00 como padrão quando vazio/None
+		venda_val = venda if venda is not None else 1.0
+		venda_str = (f"{float(venda_val):.2f}").replace(".", ",")
+		self._clear_and_type(fields.get("venda", {}), venda_str)
 
 		# Quantidade e "+ Adicionar"
 		qtd = item.get("quantidade")
@@ -141,6 +226,10 @@ class NanoUiAutomation:
 			self._clear_and_type(fields.get("quantidade", {}), str(qtd))
 			self._click(buttons.get("adicionar_quantidade", {}))
 
-		# Salvar e aguardar a tela limpar
+		# Salvar e aguardar a tela limpar; confirmar modal com ENTER
 		self._click(buttons.get("salvar", {}))
 		time.sleep(0.7)
+		try:
+			self.window.type_keys("{ENTER}", set_foreground=True)
+		except Exception:
+			pass
